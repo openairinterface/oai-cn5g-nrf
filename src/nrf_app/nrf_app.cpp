@@ -102,6 +102,19 @@ void nrf_app::handle_register_nf_instance(
     return;
   }
 
+  // At least one of fqdn, ipv4Addresses or ipv6Addresses shall be included
+  // (TS 29.510 Table 6.1.6.2.2-1, NOTE 1)
+  if (nf_profile.getFqdn().empty() && nf_profile.getIpv4Addresses().empty() &&
+      nf_profile.getIpv6Addresses().empty()) {
+    http_code = oai::common::sbi::http_status_code::BAD_REQUEST;
+    Logger::nrf_app().info("NF Profile without any addressing information");
+    problem_details.setCause(
+        oai::common::sbi::protocol_application_error_to_string(
+            oai::common::sbi::protocol_application_error::
+                MANDATORY_IE_MISSING));
+    return;
+  }
+
   nlohmann::json j_nf_type;
   to_json(j_nf_type, nf_profile.getNfType());
   nf_type_t type = api_conv::string_to_nf_type(j_nf_type.get<std::string>());
