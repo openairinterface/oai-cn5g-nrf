@@ -51,7 +51,7 @@ class nrf_http2_server {
       const response& response);
 
   void access_token_request_handler(
-      const nlohmann::json& subscriptionData, const response& response);
+      const std::string& request_body, const response& response);
   void stop();
 
  private:

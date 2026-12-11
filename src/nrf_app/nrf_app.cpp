@@ -14,9 +14,11 @@
 #include <boost/uuid/random_generator.hpp>
 #include <boost/uuid/uuid_io.hpp>
 #include <chrono>
+#include <regex>
 
 #include "3gpp_29.500.h"
 #include "3gpp_29.510.h"
+#include "ServiceName_anyOf.h"
 #include "api_conversions.hpp"
 #include "common_defs.h"
 #include "logger.hpp"
@@ -98,6 +100,19 @@ void nrf_app::handle_register_nf_instance(
         oai::common::sbi::protocol_application_error_to_string(
             oai::common::sbi::protocol_application_error::
                 MANDATORY_QUERY_PARAM_INCORRECT));
+    return;
+  }
+
+  // At least one of fqdn, ipv4Addresses or ipv6Addresses shall be included
+  // (TS 29.510 Table 6.1.6.2.2-1, NOTE 1)
+  if (nf_profile.getFqdn().empty() && nf_profile.getIpv4Addresses().empty() &&
+      nf_profile.getIpv6Addresses().empty()) {
+    http_code = oai::common::sbi::http_status_code::BAD_REQUEST;
+    Logger::nrf_app().info("NF Profile without any addressing information");
+    problem_details.setCause(
+        oai::common::sbi::protocol_application_error_to_string(
+            oai::common::sbi::protocol_application_error::
+                MANDATORY_IE_MISSING));
     return;
   }
 
@@ -347,7 +362,8 @@ void nrf_app::handle_get_nf_instances(
 
   std::vector<std::shared_ptr<nrf_profile>> profiles = {};
   nf_type_t type = api_conv::string_to_nf_type(nf_type);
-  if (type == NF_TYPE_UNKNOWN) {
+  // nf-type is optional (TS 29.510 Table 6.1.3.2.3.1-1)
+  if (!nf_type.empty() && (type == NF_TYPE_UNKNOWN)) {
     Logger::nrf_app().debug("Unknown requested nf_type: %s", nf_type.c_str());
     http_code = oai::common::sbi::http_status_code::BAD_REQUEST;
     problem_details.setCause(
@@ -358,7 +374,14 @@ void nrf_app::handle_get_nf_instances(
   }
 
   http_code = oai::common::sbi::http_status_code::OK;
-  find_nf_profiles(type, profiles);
+  if (nf_type.empty()) {
+    // No nf-type: return all the registered NF instances
+    std::shared_lock lock(m_instance_id2nrf_profile);
+    for (const auto& profile : instance_id2nrf_profile)
+      if (profile.second->is_nf_active()) profiles.push_back(profile.second);
+  } else {
+    find_nf_profiles(type, profiles);
+  }
 
   if (profiles.size() == 0) {
     Logger::nrf_app().debug("No profile found (NF type: %s)", nf_type.c_str());
@@ -460,6 +483,22 @@ void nrf_app::handle_create_subscription(
 
   Logger::nrf_app().info(
       "Handle Create a new subscription (HTTP version %d)", http_version);
+
+  // nfStatusNotificationUri is a Uri (TS 29.510 Table 6.1.6.2.16-1), used to
+  // send the notifications over HTTP
+  static const std::regex notification_uri_regex(R"(^https?://[^\s/?#]+\S*$)");
+  if (!std::regex_match(
+          subscription_data.value("nfStatusNotificationUri", ""),
+          notification_uri_regex)) {
+    Logger::nrf_app().info("Invalid nfStatusNotificationUri");
+    http_code = oai::common::sbi::http_status_code::BAD_REQUEST;
+    problem_details.setCause(
+        oai::common::sbi::protocol_application_error_to_string(
+            oai::common::sbi::protocol_application_error::
+                MANDATORY_IE_INCORRECT));
+    return;
+  }
+
   std::shared_ptr<nrf_subscription> ss =
       std::make_shared<nrf_subscription>(m_event_sub);
 
@@ -713,8 +752,8 @@ void nrf_app::handle_search_nf_instances(
 //------------------------------------------------------------------------------
 void nrf_app::handle_access_token_request(
     const std::string& request_body, AccessTokenRsp& access_token_rsp,
-    int& http_code, const uint8_t http_version,
-    ProblemDetails& problem_details) {
+    int& http_code, const uint8_t http_version, ProblemDetails& problem_details,
+    std::optional<AccessTokenErr>& access_token_err) {
   Logger::nrf_app().info(
       "Handle a request to request an OAuth2 access token from NRF (HTTP "
       "version %d)",
@@ -751,6 +790,25 @@ void nrf_app::handle_access_token_request(
                 MANDATORY_IE_MISSING));
     Logger::nrf_app().info("Grant type/nfInstanceId/scope missing");
     return;
+  }
+
+  // The scope shall only contain NF service names (TS 29.510 Table
+  // 6.3.5.2.2-1); '+' is a form-encoded space
+  std::vector<std::string> service_names;
+  boost::split(
+      service_names, access_token_req.at("scope"), boost::is_any_of(" +"));
+  for (const auto& name : service_names) {
+    try {
+      ServiceName_anyOf service_name;
+      from_json(nlohmann::json(name), service_name);
+    } catch (const std::invalid_argument&) {
+      http_code        = oai::common::sbi::http_status_code::BAD_REQUEST;
+      access_token_err = AccessTokenErr();
+      access_token_err->setError("invalid_scope");
+      Logger::nrf_app().info(
+          "Invalid scope, unknown service '%s'", name.c_str());
+      return;
+    }
   }
 
   // TODO: authorize NF service consumer
