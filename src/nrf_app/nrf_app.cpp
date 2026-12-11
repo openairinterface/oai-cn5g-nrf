@@ -348,7 +348,8 @@ void nrf_app::handle_get_nf_instances(
 
   std::vector<std::shared_ptr<nrf_profile>> profiles = {};
   nf_type_t type = api_conv::string_to_nf_type(nf_type);
-  if (type == NF_TYPE_UNKNOWN) {
+  // nf-type is optional (TS 29.510 Table 6.1.3.2.3.1-1)
+  if (!nf_type.empty() && (type == NF_TYPE_UNKNOWN)) {
     Logger::nrf_app().debug("Unknown requested nf_type: %s", nf_type.c_str());
     http_code = oai::common::sbi::http_status_code::BAD_REQUEST;
     problem_details.setCause(
@@ -359,7 +360,14 @@ void nrf_app::handle_get_nf_instances(
   }
 
   http_code = oai::common::sbi::http_status_code::OK;
-  find_nf_profiles(type, profiles);
+  if (nf_type.empty()) {
+    // No nf-type: return all the registered NF instances
+    std::shared_lock lock(m_instance_id2nrf_profile);
+    for (const auto& profile : instance_id2nrf_profile)
+      if (profile.second->is_nf_active()) profiles.push_back(profile.second);
+  } else {
+    find_nf_profiles(type, profiles);
+  }
 
   if (profiles.size() == 0) {
     Logger::nrf_app().debug("No profile found (NF type: %s)", nf_type.c_str());
