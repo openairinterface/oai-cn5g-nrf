@@ -14,6 +14,7 @@
 #include <boost/uuid/random_generator.hpp>
 #include <boost/uuid/uuid_io.hpp>
 #include <chrono>
+#include <regex>
 
 #include "3gpp_29.500.h"
 #include "3gpp_29.510.h"
@@ -482,6 +483,22 @@ void nrf_app::handle_create_subscription(
 
   Logger::nrf_app().info(
       "Handle Create a new subscription (HTTP version %d)", http_version);
+
+  // nfStatusNotificationUri is a Uri (TS 29.510 Table 6.1.6.2.16-1), used to
+  // send the notifications over HTTP
+  static const std::regex notification_uri_regex(R"(^https?://[^\s/?#]+\S*$)");
+  if (!std::regex_match(
+          subscription_data.value("nfStatusNotificationUri", ""),
+          notification_uri_regex)) {
+    Logger::nrf_app().info("Invalid nfStatusNotificationUri");
+    http_code = oai::common::sbi::http_status_code::BAD_REQUEST;
+    problem_details.setCause(
+        oai::common::sbi::protocol_application_error_to_string(
+            oai::common::sbi::protocol_application_error::
+                MANDATORY_IE_INCORRECT));
+    return;
+  }
+
   std::shared_ptr<nrf_subscription> ss =
       std::make_shared<nrf_subscription>(m_event_sub);
 
