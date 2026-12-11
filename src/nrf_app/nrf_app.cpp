@@ -17,6 +17,7 @@
 
 #include "3gpp_29.500.h"
 #include "3gpp_29.510.h"
+#include "ServiceName_anyOf.h"
 #include "api_conversions.hpp"
 #include "common_defs.h"
 #include "logger.hpp"
@@ -713,8 +714,8 @@ void nrf_app::handle_search_nf_instances(
 //------------------------------------------------------------------------------
 void nrf_app::handle_access_token_request(
     const std::string& request_body, AccessTokenRsp& access_token_rsp,
-    int& http_code, const uint8_t http_version,
-    ProblemDetails& problem_details) {
+    int& http_code, const uint8_t http_version, ProblemDetails& problem_details,
+    std::optional<AccessTokenErr>& access_token_err) {
   Logger::nrf_app().info(
       "Handle a request to request an OAuth2 access token from NRF (HTTP "
       "version %d)",
@@ -751,6 +752,25 @@ void nrf_app::handle_access_token_request(
                 MANDATORY_IE_MISSING));
     Logger::nrf_app().info("Grant type/nfInstanceId/scope missing");
     return;
+  }
+
+  // The scope shall only contain NF service names (TS 29.510 Table
+  // 6.3.5.2.2-1); '+' is a form-encoded space
+  std::vector<std::string> service_names;
+  boost::split(
+      service_names, access_token_req.at("scope"), boost::is_any_of(" +"));
+  for (const auto& name : service_names) {
+    try {
+      ServiceName_anyOf service_name;
+      from_json(nlohmann::json(name), service_name);
+    } catch (const std::invalid_argument&) {
+      http_code        = oai::common::sbi::http_status_code::BAD_REQUEST;
+      access_token_err = AccessTokenErr();
+      access_token_err->setError("invalid_scope");
+      Logger::nrf_app().info(
+          "Invalid scope, unknown service '%s'", name.c_str());
+      return;
+    }
   }
 
   // TODO: authorize NF service consumer
