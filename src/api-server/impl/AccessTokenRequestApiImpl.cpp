@@ -42,16 +42,21 @@ void AccessTokenRequestApiImpl::access_token_request(
 
   Logger::nrf_sbi().info("request body %s", request.body().c_str());
 
-  int http_code                   = 0;
-  ProblemDetails problem_details  = {};
-  AccessTokenRsp access_token_rsp = {};
+  int http_code                                  = 0;
+  ProblemDetails problem_details                 = {};
+  AccessTokenRsp access_token_rsp                = {};
+  std::optional<AccessTokenErr> access_token_err = std::nullopt;
   m_nrf_app->handle_access_token_request(
-      request.body(), access_token_rsp, http_code, 1, problem_details);
+      request.body(), access_token_rsp, http_code, 1, problem_details,
+      access_token_err);
 
   nlohmann::json json_data = {};
   std::string content_type = "application/json";
 
-  if (http_code != oai::common::sbi::http_status_code::OK) {
+  if (access_token_err.has_value()) {
+    // TS 29.510: AccessTokenErr is sent as application/json
+    to_json(json_data, access_token_err.value());
+  } else if (http_code != oai::common::sbi::http_status_code::OK) {
     to_json(json_data, problem_details);
     content_type = "application/problem+json";
   } else {

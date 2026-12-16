@@ -5,8 +5,10 @@
 #ifndef FILE_NRF_APP_HPP_SEEN
 #define FILE_NRF_APP_HPP_SEEN
 
+#include <optional>
 #include <string>
 
+#include "AccessTokenErr.h"
 #include "AccessTokenRsp.h"
 #include "NFProfile.h"
 #include "PatchItem.h"
@@ -181,13 +183,15 @@ class nrf_app {
    * @param [int &] http_code: HTTP code used to return to the consumer
    * @param [const uint8_t] http_version: HTTP version
    * @param [ProblemDetails &] problem_details: Store details of the error
+   * @param [std::optional<AccessTokenErr> &] access_token_err: error to return
    * @return void
    */
   void handle_access_token_request(
       const std::string& request_body,
       oai::_3gpp::model::AccessTokenRsp& access_token_rsp, int& http_code,
       const uint8_t http_version,
-      oai::_3gpp::model::ProblemDetails& problem_details);
+      oai::_3gpp::model::ProblemDetails& problem_details,
+      std::optional<oai::_3gpp::model::AccessTokenErr>& access_token_err);
 
   /*
    * Insert a nrf profile

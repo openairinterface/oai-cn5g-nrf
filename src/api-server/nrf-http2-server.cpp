@@ -233,6 +233,17 @@ void nrf_http2_server::start() {
         });
       });
 
+  // Access Token Request
+  server.handle(
+      "/oauth2/token", [&](const request& request, const response& response) {
+        request.on_data([&](const uint8_t* data, std::size_t len) {
+          if (request.method().compare("POST") == 0 && len > 0) {
+            std::string msg((char*) data, len);
+            this->access_token_request_handler(msg, response);
+          }
+        });
+      });
+
   running_server = true;
   if (server.listen_and_serve(ec, m_address, std::to_string(m_port))) {
     Logger::nrf_app().debug("HTTP2 server status: %s", ec.message());
@@ -617,7 +628,37 @@ void nrf_http2_server::search_nf_instances_handler(
 }
 
 void nrf_http2_server::access_token_request_handler(
-    const nlohmann::json& subscriptionData, const response& response) {}
+    const std::string& request_body, const response& response) {
+  Logger::nrf_sbi().info(
+      "Got a request to request an OAuth2 access token from the authorization "
+      "server (NRF)");
+
+  int http_code                                  = 0;
+  ProblemDetails problem_details                 = {};
+  AccessTokenRsp access_token_rsp                = {};
+  std::optional<AccessTokenErr> access_token_err = std::nullopt;
+  m_nrf_app->handle_access_token_request(
+      request_body, access_token_rsp, http_code, 2, problem_details,
+      access_token_err);
+
+  nlohmann::json json_data = {};
+  std::string content_type = "application/json";
+
+  if (access_token_err.has_value()) {
+    // TS 29.510: AccessTokenErr is sent as application/json
+    to_json(json_data, access_token_err.value());
+  } else if (http_code != oai::common::sbi::http_status_code::OK) {
+    to_json(json_data, problem_details);
+    content_type = "application/problem+json";
+  } else {
+    to_json(json_data, access_token_rsp);
+  }
+
+  header_map h;
+  h.emplace("content-type", header_value{content_type});
+  response.write_head(http_code, h);
+  response.end(json_data.dump().c_str());
+}
 
 //------------------------------------------------------------------------------
 void nrf_http2_server::stop() {
